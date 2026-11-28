@@ -50,3 +50,11 @@ make help       # every target
 ```
 
 The project is `AppleTV/RabbitEars/RabbitEars.xcodeproj`. The first build downloads AetherEngine and its FFmpeg binaries, which takes a few minutes.
+
+## License
+
+Rabbit Ears is released under the [MIT License](LICENSE). It bundles third-party libraries under
+their own licenses, including LGPL-licensed AetherEngine and FFmpeg. See [COPYRIGHT.md](COPYRIGHT.md)
+for the full list and notices.
+
+[Privacy Policy](PRIVACY.md)
