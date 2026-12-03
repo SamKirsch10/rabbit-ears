@@ -8,6 +8,7 @@ struct DVRListView: View {
     @State private var error: String?
     @State private var selectedEntry: DVR.Entry?
     @State private var pendingDelete: DVR.Entry?
+    @State private var pendingCancel: DVR.Entry?
     // A recording in progress: start from its beginning, or go to live?
     @State private var pendingChoice: DVR.Entry?
     @State private var liveError: String?
@@ -30,19 +31,33 @@ struct DVRListView: View {
             } else {
                 ScrollView(.vertical) {
                     LazyVStack(alignment: .leading, spacing: 22) {
-                        ForEach(entries) { entry in
-                            DVRCard(entry: entry, focused: focusedID == entry.id)
-                                .focusable(true)
-                                .focusEffectDisabled()
-                                .focused($focusedID, equals: entry.id)
-                                .onTapGesture {
-                                    if entry.isRecording { pendingChoice = entry } else { selectedEntry = entry }
-                                }
-                                // Hold select: tvOS context menu. Play/Pause: same prompt, directly.
-                                .contextMenu {
-                                    Button("Delete Recording", role: .destructive) { pendingDelete = entry }
-                                }
-                                .onPlayPauseCommand { pendingDelete = entry }
+                        // Upcoming soonest first, then recordings newest first.
+                        let upcoming = entries.filter(\.isScheduled).sorted { $0.start < $1.start }
+                        let recorded = entries.filter { !$0.isScheduled }.sorted { $0.start > $1.start }
+                        if !upcoming.isEmpty {
+                            DVRSectionHeader(title: "Upcoming")
+                            ForEach(upcoming) { entry in
+                                card(entry)
+                                    .onTapGesture { pendingCancel = entry }
+                                    .contextMenu {
+                                        Button("Cancel Recording", role: .destructive) { pendingCancel = entry }
+                                    }
+                                    .onPlayPauseCommand { pendingCancel = entry }
+                            }
+                        }
+                        if !recorded.isEmpty {
+                            DVRSectionHeader(title: "Recordings")
+                            ForEach(recorded) { entry in
+                                card(entry)
+                                    .onTapGesture {
+                                        if entry.isRecording { pendingChoice = entry } else { selectedEntry = entry }
+                                    }
+                                    // Hold select: tvOS context menu. Play/Pause: same prompt, directly.
+                                    .contextMenu {
+                                        Button("Delete Recording", role: .destructive) { pendingDelete = entry }
+                                    }
+                                    .onPlayPauseCommand { pendingDelete = entry }
+                            }
                         }
                     }
                     .padding(.horizontal, 60)
@@ -99,6 +114,16 @@ struct DVRListView: View {
             Button("Cancel", role: .cancel) {}
         } message: { entry in
             Text("\"\(entry.title)\" and its video file will be removed from the server.")
+        }
+        .alert(
+            "Cancel scheduled recording?",
+            isPresented: Binding(get: { pendingCancel != nil }, set: { if !$0 { pendingCancel = nil } }),
+            presenting: pendingCancel
+        ) { entry in
+            Button("Cancel Recording", role: .destructive) { cancel(entry) }
+            Button("Keep", role: .cancel) {}
+        } message: { entry in
+            Text("\"\(entry.title)\" won't be recorded.")
         }
         .alert(
             "This is being recorded",
@@ -158,6 +183,24 @@ struct DVRListView: View {
         }
     }
 
+    private func cancel(_ entry: DVR.Entry) {
+        client.stopRecording(uuid: entry.id, isRunning: false) { result in
+            switch result {
+            case .success:
+                entries.removeAll { $0.id == entry.id }
+            case .failure(let err):
+                deleteError = err.localizedDescription
+            }
+        }
+    }
+
+    private func card(_ entry: DVR.Entry) -> some View {
+        DVRCard(entry: entry, focused: focusedID == entry.id)
+            .focusable(true)
+            .focusEffectDisabled()
+            .focused($focusedID, equals: entry.id)
+    }
+
     private func load() {
         client.reloadConfiguration()
         loading = true
@@ -166,7 +209,7 @@ struct DVRListView: View {
             loading = false
             switch result {
             case .success(let list):
-                entries = list.sorted { $0.start > $1.start }
+                entries = list
             case .failure(let err):
                 error = err.localizedDescription
             }
@@ -179,6 +222,17 @@ private let dvrDayFormatter: DateFormatter = {
     f.dateFormat = "EEE, MMM d"
     return f
 }()
+
+private struct DVRSectionHeader: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.headline)
+            .foregroundColor(.white.opacity(0.6))
+            .padding(.top, 10)
+    }
+}
 
 private struct DVRCard: View {
     let entry: DVR.Entry

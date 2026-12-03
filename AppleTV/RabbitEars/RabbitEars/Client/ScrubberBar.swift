@@ -189,9 +189,22 @@ struct LiveScrubberBar: View {
     private var rangeStop: Date { max(showStop ?? now, now) }
 
     private func fraction(_ date: Date) -> Double {
-        let total = rangeStop.timeIntervalSince(rangeStart)
+        Self.fraction(date, from: rangeStart, to: rangeStop)
+    }
+
+    private static func fraction(_ date: Date, from start: Date, to stop: Date) -> Double {
+        let total = stop.timeIntervalSince(start)
         guard total > 0 else { return 0 }
-        return min(max(date.timeIntervalSince(rangeStart) / total, 0), 1)
+        return min(max(date.timeIntervalSince(start) / total, 0), 1)
+    }
+
+    /// Where the dot sits on the track, for the scrub still that floats above it.
+    static func dotFraction(currentTime: TimeInterval, duration: TimeInterval, now: Date,
+                            showStart: Date?, showStop: Date?) -> Double {
+        let bufferStart = now.addingTimeInterval(-duration)
+        return fraction(bufferStart.addingTimeInterval(currentTime),
+                        from: min(showStart ?? bufferStart, bufferStart),
+                        to: max(showStop ?? now, now))
     }
 
     var body: some View {

@@ -23,14 +23,19 @@ public struct ScrubStillView: View {
     /// Ask for stills only while the banner is up. A hidden still would pull bytes over the same link
     /// playback needs for a picture nobody is looking at.
     var isActive: Bool = true
+    /// Where the dot sits as a fraction of the track, for a scrubber that doesn't place it at
+    /// `currentTime / duration` (the live one spans the show, not the buffer).
+    var dotFraction: Double? = nil
 
     public init(provider: ClientSideThumbnailProvider, currentTime: TimeInterval,
-                stillTime: TimeInterval, duration: TimeInterval, isActive: Bool = true) {
+                stillTime: TimeInterval, duration: TimeInterval, isActive: Bool = true,
+                dotFraction: Double? = nil) {
         self.provider = provider
         self.currentTime = currentTime
         self.stillTime = stillTime
         self.duration = duration
         self.isActive = isActive
+        self.dotFraction = dotFraction
     }
 
     /// Cache key for the position the still describes: changes only when a decode is worth firing,
@@ -39,7 +44,7 @@ public struct ScrubStillView: View {
 
     public var body: some View {
         let key = isActive ? provider.key(for: stillTime, duration: duration) : Self.idleKey
-        let progress = duration > 0 ? min(max(currentTime / duration, 0), 1) : 0
+        let progress = dotFraction ?? (duration > 0 ? min(max(currentTime / duration, 0), 1) : 0)
 
         // The still sits over the dot the scrubber draws at the same fraction, not at the banner's
         // leading edge: a picture floating to the left of the position it describes reads as an

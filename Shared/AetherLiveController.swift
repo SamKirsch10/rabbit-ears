@@ -40,6 +40,12 @@ final class AetherLiveController: ObservableObject {
     /// Seconds from `connect` to the first picture, for the stats overlay.
     @Published private(set) var firstFrameSeconds: TimeInterval?
     @Published private(set) var retunes = 0
+    /// Scrub stills, only while playing an in-progress recording: the extractor reads the recording's
+    /// file, the one part of the rewind buffer that exists outside the engine. Plain live has none,
+    /// because the engine's DVR ring can't be read back. nil until the load succeeds.
+    @Published private(set) var thumbnails: ClientSideThumbnailProvider?
+    /// Whether the scrub still should be on screen: a press is in flight or just landed.
+    @Published private(set) var isScrubbing = false
     /// The window length when the pause began. The engine may or may not keep growing the window
     /// while paused, so the banner takes the larger of that and the wall-clock estimate.
     private(set) var durationAtPause: TimeInterval = 0
@@ -71,6 +77,22 @@ final class AetherLiveController: ObservableObject {
     private var holdDisplayUntil = Date.distantPast
     private var captions: AetherCaptionPresenter?
     private var cancellables = Set<AnyCancellable>()
+
+    /// Owned here, not by the provider: this is the only caller of `shutdown()`.
+    private var extractor: FrameExtractor?
+    /// The PTS the extractor decodes for the file's position 0, the fallback when the clock can't pair
+    /// the source axis against the session (see `AetherRecordingController.stillSourceOffset`).
+    private var stillSourceOffset: TimeInterval?
+    private var stillProbeCancellation: ProbeCancellation?
+    /// The session zero on the source axis, held once learned (see
+    /// `AetherRecordingController.heldSessionZero`).
+    private var heldSessionZero: TimeInterval?
+    /// Clears `isScrubbing` once presses stop. A timer, not the clock tick: the clock doesn't publish
+    /// while paused, and the still has to go away then too.
+    private var scrubStillWork: DispatchWorkItem?
+    /// How long the still stays up after the last press: the press window plus the landing tail the
+    /// recording player uses (`previewWindow` + `landedStillTail`).
+    private static let scrubStillSeconds: TimeInterval = 1.4
 
     init() {
         var created: AetherEngine?
@@ -107,6 +129,7 @@ final class AetherLiveController: ObservableObject {
         pendingSeekWork?.cancel()
         lastSeekIssuedAt = Date.distantPast
         engine?.stop()
+        teardownStills()
     }
 
     func togglePlayPause() {
@@ -137,6 +160,7 @@ final class AetherLiveController: ObservableObject {
         pendingSeekWork?.cancel()
         currentTime = time
         holdDisplayUntil = Date().addingTimeInterval(2)
+        showScrubStill()
 
         let gap = Date().timeIntervalSince(lastSeekIssuedAt)
         if gap >= Self.burstSeekCadence {
@@ -241,6 +265,7 @@ final class AetherLiveController: ObservableObject {
         loadTask = Task { [weak self] in
             do {
                 try await engine.load(source: .custom(reader, formatHint: "mpegts"), options: options)
+                await self?.prepareStills(file: file)
             } catch is CancellationError {
             } catch {
                 self?.state = .failed(String(describing: error))
@@ -268,7 +293,88 @@ final class AetherLiveController: ObservableObject {
         retunes += 1
         // A recording session that lost its source starts over as plain live: the buffer is gone.
         recording = nil
+        teardownStills()
         load()
+    }
+
+    // MARK: scrub stills
+
+    /// Stills come from the recording's file rather than the session's reader. `GrowingRecordingReader`
+    /// is forward-only and switches to the live stream, so the engine can't clone it, while the file
+    /// serves Range requests like a finished recording. The file grows as it records: a position past
+    /// what the extractor saw when it opened comes back nil until its idle close reopens it, and the
+    /// provider keeps the last still up meanwhile.
+    @MainActor
+    private func prepareStills(file: PlaybackRequest) async {
+        guard let engine, recording != nil, extractor == nil else { return }
+        let ext = engine.makeFrameExtractor(url: file.url, httpHeaders: file.headers)
+        let cancellation = ProbeCancellation()
+        stillProbeCancellation = cancellation
+        var origin: TimeInterval?
+        for attempt in 1...3 {
+            origin = await AetherRecordingController.probeSourceOrigin(extractor: ext, cancellation: cancellation)
+            if origin != nil { break }
+            EngineLog.emit("[ScrubStill] live source axis origin probe \(attempt) failed")
+        }
+        // Torn down while probing: leaving the screen or a retune got here first.
+        guard started, recording != nil, !cancellation.isCancelled else {
+            Task { await ext.shutdown() }
+            return
+        }
+        await ext.prewarm()
+        extractor = ext
+        stillSourceOffset = origin
+        if let origin {
+            EngineLog.emit("[ScrubStill] live source axis origin \(Int(origin))s")
+        }
+        thumbnails = ClientSideThumbnailProvider(extractor: ext, maxWidth: ScrubStillCell.decodeWidth) {
+            [weak self] position in self?.sourceSeconds(for: position)
+        }
+    }
+
+    /// Which source-axis frame the file holds at a scrubber position. Scrubber 0 is the oldest buffered
+    /// position, which is the recording's first byte because the ring was filled from it. Same pairing
+    /// as `AetherRecordingController.sourceSeconds(for:)`: `sourceTime - clock.currentTime` is the
+    /// session zero, and the scrubber is offset from the session axis by the DVR range's lower bound.
+    private func sourceSeconds(for position: TimeInterval) -> TimeInterval? {
+        guard let engine else { return nil }
+        let lower = engine.clock.seekableLiveRange?.lowerBound ?? 0
+        let measured = engine.sourceTime - engine.clock.currentTime
+        if engine.sourceTimeFollowsPicture, measured.isFinite, measured > 0,
+           measured >= (heldSessionZero ?? 0) {
+            heldSessionZero = measured
+            return measured + lower + position
+        }
+        if let held = heldSessionZero { return held + lower + position }
+        return stillSourceOffset.map { position + $0 }
+    }
+
+    private func showScrubStill() {
+        guard thumbnails != nil else { return }
+        if !isScrubbing { isScrubbing = true }
+        scrubStillWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.isScrubbing = false }
+        scrubStillWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.scrubStillSeconds, execute: work)
+    }
+
+    private func teardownStills() {
+        scrubStillWork?.cancel()
+        scrubStillWork = nil
+        isScrubbing = false
+        // The provider stops asking; the extractor is ours to tear down.
+        if let provider = thumbnails {
+            thumbnails = nil
+            provider.stop()
+        }
+        if let ext = extractor {
+            extractor = nil
+            Task { await ext.shutdown() }
+        }
+        stillProbeCancellation?.cancel()
+        stillProbeCancellation = nil
+        stillSourceOffset = nil
+        heldSessionZero = nil
     }
 
     private func performSeek(to time: TimeInterval) {

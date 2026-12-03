@@ -535,5 +535,7 @@ nonisolated struct DVR: Decodable {
         var isFinished: Bool { schedStatus?.hasPrefix("completed") == true }
         /// Being recorded right now: the file is still growing.
         var isRecording: Bool { schedStatus == "recording" }
+        /// Set to record later: there's no file yet.
+        var isScheduled: Bool { schedStatus == "scheduled" }
     }
 }

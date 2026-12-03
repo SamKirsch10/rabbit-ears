@@ -32,6 +32,14 @@ struct LiveTVPlayerView: View {
     // the banner; also benefits the EPG progress bar with smoother updates.
     private let clock = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
+    /// The scrubber track's inset: the banner's horizontal padding plus `LiveScrubberBar`'s own. The
+    /// still aligns to the dot by taking the same width.
+    private static let trackInset: CGFloat = 48 + 12
+    /// Gap between the banner's top edge and the still, as in `DVRPlayerView`.
+    private static let stillGap: CGFloat = 18
+
+    private var showsStill: Bool { showBanner && live.isScrubbing && live.thumbnails != nil }
+
     var body: some View {
         ZStack(alignment: .bottom) {
             if let engine = live.engine {
@@ -52,7 +60,9 @@ struct LiveTVPlayerView: View {
                 #endif
                 .ignoresSafeArea()
 
-            CaptionOverlay(text: live.captionText, bottomClearance: showBanner ? bannerHeight : 0)
+            CaptionOverlay(text: live.captionText,
+                           bottomClearance: showBanner
+                               ? bannerHeight + (showsStill ? ScrubStillCell.size.height + Self.stillGap : 0) : 0)
 
             PlaybackFailureOverlay(message: live.failure)
 
@@ -94,6 +104,24 @@ struct LiveTVPlayerView: View {
             .opacity(showBanner ? 1 : 0)
             .allowsHitTesting(showBanner)
             .animation(.easeInOut(duration: 0.25), value: showBanner)
+
+            // In-progress recordings only: the still floats over the video above the banner, as in
+            // DVRPlayerView. It describes the dot's position, since live seeks land quickly.
+            if let provider = live.thumbnails {
+                ScrubStillView(provider: provider,
+                               currentTime: live.currentTime,
+                               stillTime: live.currentTime,
+                               duration: effectiveDuration,
+                               isActive: showsStill,
+                               dotFraction: LiveScrubberBar.dotFraction(
+                                   currentTime: live.currentTime, duration: effectiveDuration, now: now,
+                                   showStart: nowPlaying?.start, showStop: nowPlaying?.stop))
+                    .padding(.horizontal, Self.trackInset)
+                    .padding(.bottom, bannerHeight + Self.stillGap)
+                    .opacity(showsStill ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .animation(.easeInOut(duration: 0.25), value: showsStill)
+            }
         }
         // Focus can vanish while the banner is up (a pressed button disables itself:
         // Live once you're at the live edge). With nothing focused, Back
