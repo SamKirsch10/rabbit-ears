@@ -209,6 +209,10 @@ class TVHClient {
         }
     }
 
+    /// The server's default DVR profile: the one with no name, which the web UI lists as "(Default
+    /// profile)". Not simply the first entry: the grid puts a named profile ahead of it, and recordings
+    /// then went to that profile's storage. `create_by_event` rejects a request without `config_uuid`
+    /// (400), so one has to be chosen here.
     private func fetchDefaultDVRConfigUUID(completion: @escaping (Result<String, Error>) -> Void) {
         guard let baseURL else {
             completion(.failure(TVHClientError.notConfigured))
@@ -220,7 +224,8 @@ class TVHClient {
             .responseDecodable(of: DVRConfigsResponse.self) { response in
                 switch response.result {
                 case .success(let configs):
-                    if let uuid = configs.entries.first?.uuid {
+                    let preferred = configs.entries.first { ($0.name ?? "").isEmpty } ?? configs.entries.first
+                    if let uuid = preferred?.uuid {
                         completion(.success(uuid))
                     } else {
                         completion(.failure(TVHClientError.noDVRConfigAvailable))
@@ -380,6 +385,8 @@ nonisolated struct DVRConfigsResponse: Decodable, Sendable {
 
 nonisolated struct DVRConfig: Decodable, Sendable {
     let uuid: String
+    /// Empty for the server's default profile.
+    let name: String?
 }
 
 nonisolated struct ChannelsResponse: Decodable, Sendable {
