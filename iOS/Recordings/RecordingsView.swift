@@ -158,7 +158,7 @@ struct RecordingsView: View {
     }
 
     private func delete(_ entry: DVR.Entry) {
-        client.deleteRecording(uuid: entry.id) { result in
+        client.deleteRecording(entry) { result in
             switch result {
             case .success:
                 withAnimation { entries.removeAll { $0.id == entry.id } }

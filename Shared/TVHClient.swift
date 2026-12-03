@@ -287,16 +287,21 @@ class TVHClient {
     }
 
     /// Deletes a recording (and its file); for an upcoming entry this cancels it.
-    func deleteRecording(uuid: String, completion: @escaping (Result<Void, Error>) -> Void) {
+    ///
+    /// A failed recording goes through the generic `api/idnode/delete`, as the web UI's Failed tab does:
+    /// `api/dvr/entry/remove` answers 200 for one and leaves it in place. A failed entry also blocks
+    /// recording the same broadcast again, so it has to be deletable.
+    func deleteRecording(_ entry: DVR.Entry, completion: @escaping (Result<Void, Error>) -> Void) {
+        let path = entry.schedStatus == "completedError" ? "/api/idnode/delete" : "/api/dvr/entry/remove"
         guard let baseURL,
               var components = URLComponents(
-                url: baseURL.appendingPathComponent("/api/dvr/entry/remove"),
+                url: baseURL.appendingPathComponent(path),
                 resolvingAgainstBaseURL: false
               ) else {
             completion(.failure(TVHClientError.notConfigured))
             return
         }
-        components.queryItems = [URLQueryItem(name: "uuid", value: uuid)]
+        components.queryItems = [URLQueryItem(name: "uuid", value: entry.id)]
         guard let url = components.url else {
             completion(.failure(TVHClientError.notConfigured))
             return
