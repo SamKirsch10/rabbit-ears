@@ -17,6 +17,7 @@
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "167DFAAF3092CB5400B894BB"
                BuildableName = "RabbitEars.app"
+               BlueprintName = "RabbitEars"
                ReferencedContainer = "container:RabbitEars.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
@@ -46,6 +47,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "167DFAAF3092CB5400B894BB"
             BuildableName = "RabbitEars.app"
+            BlueprintName = "RabbitEars"
             ReferencedContainer = "container:RabbitEars.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
@@ -62,6 +64,7 @@
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "167DFAAF3092CB5400B894BB"
             BuildableName = "RabbitEars.app"
+            BlueprintName = "RabbitEars"
             ReferencedContainer = "container:RabbitEars.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
