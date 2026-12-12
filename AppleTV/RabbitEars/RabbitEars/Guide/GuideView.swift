@@ -31,14 +31,9 @@ struct GuideView: View {
     @State private var lastOpenedChannelID: String?
     @State private var restoreToken = 0
     // Scroll hint: a channel bubble beside the system scroll indicator while
-    // the list is scrolled quickly. Driven by the real scroll offset (a fast
-    // scroll moves the view without moving focus), not by the focused row.
-    @State private var scrollHintVisible = false
-    @State private var scrollHintChannel: Channel?
-    @State private var scrollHintFraction: CGFloat = 0
-    @State private var scrollWindowOffset: CGFloat = 0
-    @State private var scrollWindowTime = Date.distantPast
-    @State private var scrollHintHide: DispatchWorkItem?
+    // the list is scrolled quickly. Kept in an external model observed only by
+    // ScrollHint so fast scrolling never re-renders GuideView or its rows.
+    @State private var scrollHint = ScrollHintModel()
     private static func currentWindowStart() -> Date {
         let now = Date()
         var components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: now)
@@ -132,10 +127,10 @@ struct GuideView: View {
                                           content: geo.contentSize.height,
                                           viewport: geo.containerSize.height)
                         } action: { old, new in
-                            handleScroll(from: old, to: new)
+                            scrollHint.handleScroll(from: old, to: new, channels: visibleChannels)
                         }
                         .overlay(alignment: .topTrailing) {
-                            ScrollHint(channel: scrollHintChannel, fraction: scrollHintFraction, visible: scrollHintVisible)
+                            ScrollHint(model: scrollHint)
                         }
                         .overlay {
                             if visibleChannels.isEmpty && !channels.isEmpty {
@@ -361,35 +356,6 @@ struct GuideView: View {
                 openError = error.localizedDescription
             }
         }
-    }
-
-    // Called on every scroll offset change. Shows the hint only for a fast
-    // scroll (several rows within half a second); single focus steps stay quiet.
-    private func handleScroll(from old: ScrollMetrics, to new: ScrollMetrics) {
-        let rows = visibleChannels
-        guard !rows.isEmpty, new.content > new.viewport, abs(new.offset - old.offset) > 0.5 else { return }
-        let stride = max((new.content - 24) / CGFloat(rows.count), 1)
-        let maxOffset = new.content - new.viewport
-        let fraction = min(max(new.offset / maxOffset, 0), 1)
-
-        // The channel the thumb is "at": top row when scrolled to the top,
-        // bottom visible row when scrolled to the bottom.
-        let visibleRows = new.viewport / stride
-        let index = Int((new.offset / stride + fraction * (visibleRows - 1)).rounded())
-        scrollHintChannel = rows[min(max(index, 0), rows.count - 1)]
-        scrollHintFraction = fraction
-
-        let now = Date()
-        if now.timeIntervalSince(scrollWindowTime) > 0.5 {
-            scrollWindowTime = now
-            scrollWindowOffset = old.offset
-        }
-        if abs(new.offset - scrollWindowOffset) > stride * 2.5 { scrollHintVisible = true }
-
-        scrollHintHide?.cancel()
-        let work = DispatchWorkItem { scrollHintVisible = false }
-        scrollHintHide = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
     private func restoreFocusToLastChannel() {
@@ -785,12 +751,58 @@ struct ScrollMetrics: Equatable {
     var viewport: CGFloat
 }
 
+/// Tracks fast-scroll offset and publishes scroll-hint updates only to `ScrollHint`.
+@MainActor
+private final class ScrollHintModel: ObservableObject {
+    @Published private(set) var visible = false
+    @Published private(set) var channel: Channel?
+    @Published private(set) var fraction: CGFloat = 0
+
+    private var windowOffset: CGFloat = 0
+    private var windowTime = Date.distantPast
+    private var hideWork: DispatchWorkItem?
+
+    deinit {
+        hideWork?.cancel()
+    }
+
+    /// Updates the hint position and shows it only during a fast scroll (several rows within 0.5 s).
+    func handleScroll(from old: ScrollMetrics, to new: ScrollMetrics, channels rows: [Channel]) {
+        guard !rows.isEmpty, new.content > new.viewport, abs(new.offset - old.offset) > 0.5 else { return }
+        let stride = max((new.content - 24) / CGFloat(rows.count), 1)
+        let maxOffset = new.content - new.viewport
+        let newFraction = min(max(new.offset / maxOffset, 0), 1)
+
+        // The channel the thumb is "at": top row when scrolled to the top,
+        // bottom visible row when scrolled to the bottom.
+        let visibleRows = new.viewport / stride
+        let index = Int((new.offset / stride + newFraction * (visibleRows - 1)).rounded())
+        let newChannel = rows[min(max(index, 0), rows.count - 1)]
+
+        let now = Date()
+        if now.timeIntervalSince(windowTime) > 0.5 {
+            windowTime = now
+            windowOffset = old.offset
+        }
+        if abs(new.offset - windowOffset) > stride * 2.5, !visible {
+            visible = true
+        }
+        guard visible else { return }
+
+        if channel?.id != newChannel.id { channel = newChannel }
+        if abs(fraction - newFraction) > 0.0001 { fraction = newFraction }
+
+        hideWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.visible = false }
+        hideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+}
+
 /// Bubble naming the channel at the scroll position, placed beside the system
 /// scroll indicator's thumb (which sits at the right screen edge).
 private struct ScrollHint: View {
-    let channel: Channel?
-    let fraction: CGFloat
-    let visible: Bool
+    @ObservedObject var model: ScrollHintModel
 
     private let bubbleHeight: CGFloat = 52
     // The system indicator's track, fitted to two screenshots of the real thumb
@@ -802,7 +814,7 @@ private struct ScrollHint: View {
 
     var body: some View {
         GeometryReader { geo in
-            if let channel {
+            if let channel = model.channel {
                 HStack(spacing: 10) {
                     if let number = channel.number {
                         Text(number).font(.callout.weight(.bold))
@@ -817,11 +829,11 @@ private struct ScrollHint: View {
                 .fixedSize()
                 .frame(width: geo.size.width, alignment: .trailing)
                 .offset(x: 5, y: trackTop + thumbRadius - bubbleHeight / 2
-                        + fraction * (geo.size.height - trackBottomInset - trackTop - 2 * thumbRadius))
+                        + model.fraction * (geo.size.height - trackBottomInset - trackTop - 2 * thumbRadius))
             }
         }
-        .opacity(visible ? 1 : 0)
-        .animation(.easeOut(duration: 0.2), value: visible)
+        .opacity(model.visible ? 1 : 0)
+        .animation(.easeOut(duration: 0.2), value: model.visible)
         .allowsHitTesting(false)
     }
 }
