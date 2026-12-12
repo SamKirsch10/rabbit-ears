@@ -27,7 +27,10 @@ struct GuideView: View {
     // moves forward as time passes (see the clock below).
     @State private var windowStart = GuideView.currentWindowStart()
     @State private var windowEnd = GuideView.currentWindowStart().addingTimeInterval(GuideView.minWindow)
-    @State private var lastLoad = Date()
+    @State private var lastLoad = Date.distantPast
+    @State private var isLoading = false
+    @State private var pendingForcedLoad = false
+    @State private var reloadOnReturn = false
     @State private var isVisible = false
     @State private var channels: [Channel] = []
     @State private var visibleChannels: [Channel] = []
@@ -119,14 +122,18 @@ struct GuideView: View {
                                                                 startAtBeginning: fromStart)
                                   selected = nil
                               },
-                              onRecordingChanged: { load(silent: true) })
+                              onRecordingChanged: { load(silent: true, force: true) })
         }
         .fullScreenCover(item: $playing, onDismiss: {
             now = Date()
-            load(silent: true)
+            let force = reloadOnReturn
+            reloadOnReturn = false
+            load(silent: true, force: force)
         }) { playback in
             LiveTVPlayerView(channel: playback.channel, recording: playback.recording,
-                             startAtBeginning: playback.startAtBeginning)
+                             startAtBeginning: playback.startAtBeginning) {
+                reloadOnReturn = true
+            }
         }
         .onAppear {
             isVisible = true
@@ -212,7 +219,17 @@ struct GuideView: View {
         return Calendar.current.date(from: components) ?? now
     }
 
-    private func load(silent: Bool = false) {
+    private func load(silent: Bool = false, force: Bool = false) {
+        if isLoading {
+            if force { pendingForcedLoad = true }
+            return
+        }
+        if !force, !channels.isEmpty,
+           windowStart == GuideView.currentWindowStart(),
+           Date().timeIntervalSince(lastLoad) < 30 {
+            return
+        }
+        isLoading = true
         client.reloadConfiguration()
         if !silent {
             loading = true
@@ -250,10 +267,14 @@ struct GuideView: View {
         }
 
         group.notify(queue: .main) {
+            isLoading = false
             loading = false
+            let needsForcedReload = pendingForcedLoad
+            pendingForcedLoad = false
             if let fetchError {
                 // A failed background refresh keeps showing the existing guide.
                 if !silent || channels.isEmpty { error = fetchError }
+                if needsForcedReload { load(silent: true, force: true) }
                 return
             }
             error = nil
@@ -276,6 +297,9 @@ struct GuideView: View {
             segmentsByChannel = buildSegmentsByChannel(channels: sortedChannels,
                                                        eventsByChannel: groupedEvents,
                                                        from: start, to: end)
+            if needsForcedReload {
+                load(silent: true, force: true)
+            }
         }
     }
 }

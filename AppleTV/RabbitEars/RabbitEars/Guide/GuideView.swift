@@ -27,7 +27,10 @@ struct GuideView: View {
     // State, not a constant: it must move forward as time passes or after the app
     // has been backgrounded, otherwise the guide stays stuck on the launch time.
     @State private var windowStart: Date = GuideView.currentWindowStart()
-    @State private var lastLoad = Date()
+    @State private var lastLoad = Date.distantPast
+    @State private var isLoading = false
+    @State private var pendingForcedLoad = false
+    @State private var reloadOnReturn = false
     // The cell that was focused when a channel was opened, restored on return.
     @State private var lastOpenedChannelID: String?
     @State private var restoreToken = 0
@@ -173,7 +176,9 @@ struct GuideView: View {
                 destination: Group {
                     if let selectedChannel {
                         LiveTVPlayerView(channel: selectedChannel, recording: liveRecording,
-                                         startAtBeginning: liveFromStart)
+                                         startAtBeginning: liveFromStart) {
+                            reloadOnReturn = true
+                        }
                     }
                 },
                 isActive: Binding(
@@ -250,7 +255,9 @@ struct GuideView: View {
             } else {
                 // Coming back from a channel (or the DVR): keep the list on screen,
                 // refresh quietly, and put focus back where it was.
-                load(silent: true)
+                let force = reloadOnReturn
+                reloadOnReturn = false
+                load(silent: true, force: force)
                 restoreFocusToLastChannel()
             }
         }
@@ -350,7 +357,7 @@ struct GuideView: View {
             recordBusy = false
             switch result {
             case .success:
-                load(silent: true)
+                load(silent: true, force: true)
             case .failure(let error):
                 openError = error.localizedDescription
             }
@@ -370,7 +377,7 @@ struct GuideView: View {
         client.stopRecording(uuid: uuid, isRunning: choice.event.recordingMark == .recording) { result in
             switch result {
             case .success:
-                load(silent: true)
+                load(silent: true, force: true)
             case .failure(let error):
                 openError = error.localizedDescription
             }
@@ -433,7 +440,17 @@ struct GuideView: View {
         heroSegment = segment
     }
 
-    private func load(silent: Bool = false) {
+    private func load(silent: Bool = false, force: Bool = false) {
+        if isLoading {
+            if force { pendingForcedLoad = true }
+            return
+        }
+        if !force, !channels.isEmpty,
+           windowStart == GuideView.currentWindowStart(),
+           Date().timeIntervalSince(lastLoad) < 30 {
+            return
+        }
+        isLoading = true
         client.reloadConfiguration()
         if !silent {
             loading = true
@@ -471,10 +488,14 @@ struct GuideView: View {
         }
 
         group.notify(queue: .main) {
+            isLoading = false
             loading = false
+            let needsForcedReload = pendingForcedLoad
+            pendingForcedLoad = false
             if let fetchError {
                 // A failed background refresh keeps showing the existing guide.
                 if !silent { error = fetchError }
+                if needsForcedReload { load(silent: true, force: true) }
                 return
             }
             if let fetchedTags { filter.setTags(fetchedTags) }
@@ -502,6 +523,9 @@ struct GuideView: View {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     focusedCellID = id
                 }
+            }
+            if needsForcedReload {
+                load(silent: true, force: true)
             }
         }
     }

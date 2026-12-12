@@ -23,6 +23,8 @@ struct LiveTVPlayerView: View {
     var recording: DVR.Entry? = nil
     /// With a recording: open at its start instead of at live.
     var startAtBeginning = false
+    /// Called when a recording is started or stopped inside the player so the guide can refresh.
+    var onRecordingChanged: (() -> Void)? = nil
     @StateObject private var live = AetherLiveController()
     @StateObject private var pip = PictureInPicture()
     @State private var nowPlaying: EPGEvent?
@@ -392,6 +394,7 @@ struct LiveTVPlayerView: View {
             switch result {
             case .success:
                 isRecording = true
+                onRecordingChanged?()
                 // Picks up the new entry's uuid, which stopping it needs.
                 loadNowPlaying()
             case .failure(let error):
@@ -411,6 +414,7 @@ struct LiveTVPlayerView: View {
             switch result {
             case .success:
                 isRecording = false
+                onRecordingChanged?()
                 loadNowPlaying()
             case .failure(let error):
                 recordError = error.localizedDescription
