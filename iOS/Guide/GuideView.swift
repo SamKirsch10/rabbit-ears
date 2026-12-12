@@ -406,14 +406,12 @@ struct ChannelLogo: View {
     let channel: Channel
 
     var body: some View {
-        AsyncImage(url: TVHClient.sharedInstance.imageURL(path: channel.iconPath)) { phase in
-            if case .success(let image) = phase {
-                image.resizable().aspectRatio(contentMode: .fit).padding(4)
-            } else {
-                Text(channel.number ?? "")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.7))
-            }
+        CachedAsyncImage(url: TVHClient.sharedInstance.imageURL(path: channel.iconPath)) { image in
+            image.resizable().aspectRatio(contentMode: .fit).padding(4)
+        } placeholder: {
+            Text(channel.number ?? "")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.7))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.09)))

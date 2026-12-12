@@ -180,7 +180,7 @@ struct LiveTVPlayerView: View {
     @ViewBuilder
     private func artwork(width: CGFloat, height: CGFloat) -> some View {
         if let imageURL = TVHClient.sharedInstance.imageURL(path: nowPlaying?.imagePath ?? channel.iconPath) {
-            AsyncImage(url: imageURL) { image in
+            CachedAsyncImage(url: imageURL) { image in
                 image.resizable().aspectRatio(contentMode: .fit)
             } placeholder: {
                 Color.white.opacity(0.1)

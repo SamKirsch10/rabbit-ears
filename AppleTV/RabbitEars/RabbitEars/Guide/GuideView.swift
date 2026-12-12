@@ -572,12 +572,10 @@ private struct GuideHero: View {
             Spacer(minLength: 0)
 
             if let imageURL = TVHClient.sharedInstance.imageURL(path: event?.imagePath) {
-                AsyncImage(url: imageURL) { phase in
-                    if case .success(let image) = phase {
-                        image.resizable().aspectRatio(contentMode: .fill)
-                    } else {
-                        Color.white.opacity(0.06)
-                    }
+                CachedAsyncImage(url: imageURL) { image in
+                    image.resizable().aspectRatio(contentMode: .fill)
+                } placeholder: {
+                    Color.white.opacity(0.06)
                 }
                 .frame(width: 208, height: 117)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -612,14 +610,12 @@ private struct ChannelLogo: View {
     let channel: Channel
 
     var body: some View {
-        AsyncImage(url: TVHClient.sharedInstance.imageURL(path: channel.iconPath)) { phase in
-            if case .success(let image) = phase {
-                image.resizable().aspectRatio(contentMode: .fit).padding(6)
-            } else {
-                Text(channel.number ?? "")
-                    .font(.headline)
-                    .foregroundColor(.white.opacity(0.7))
-            }
+        CachedAsyncImage(url: TVHClient.sharedInstance.imageURL(path: channel.iconPath)) { image in
+            image.resizable().aspectRatio(contentMode: .fit).padding(6)
+        } placeholder: {
+            Text(channel.number ?? "")
+                .font(.headline)
+                .foregroundColor(.white.opacity(0.7))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.09)))

@@ -40,12 +40,10 @@ struct ProgramDetailView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     if let imageURL = TVHClient.sharedInstance.imageURL(path: event.imagePath) {
-                        AsyncImage(url: imageURL) { phase in
-                            if case .success(let image) = phase {
-                                image.resizable().aspectRatio(contentMode: .fill)
-                            } else {
-                                Color.white.opacity(0.06)
-                            }
+                        CachedAsyncImage(url: imageURL) { image in
+                            image.resizable().aspectRatio(contentMode: .fill)
+                        } placeholder: {
+                            Color.white.opacity(0.06)
                         }
                         .frame(maxWidth: .infinity)
                         .aspectRatio(16 / 9, contentMode: .fit)
