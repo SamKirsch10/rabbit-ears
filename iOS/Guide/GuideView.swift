@@ -145,7 +145,7 @@ struct GuideView: View {
     private var grid: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
-                TimeHeader(windowStart: windowStart, windowEnd: windowEnd, now: now,
+                TimeHeader(windowStart: windowStart, windowEnd: windowEnd,
                            pointsPerMinute: pointsPerMinute, labelWidth: labelWidth)
                 // The rows take the height the horizontal scroll view offers, which stops at the tab
                 // bar. A scroll view touching that edge gets stretched underneath the floating bar,
@@ -270,7 +270,6 @@ struct ProgramSelection: Identifiable {
 private struct TimeHeader: View {
     let windowStart: Date
     let windowEnd: Date
-    let now: Date
     let pointsPerMinute: CGFloat
     let labelWidth: CGFloat
 
