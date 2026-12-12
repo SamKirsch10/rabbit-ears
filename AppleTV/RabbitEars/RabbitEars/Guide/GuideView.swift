@@ -50,7 +50,8 @@ struct GuideView: View {
     private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
     @State private var channels: [Channel] = []
-    @State private var eventsByChannel: [String: [EPGEvent]] = [:]
+    @State private var visibleChannels: [Channel] = []
+    @State private var segmentsByChannel: [String: [GuideSegment]] = [:]
     @State private var loading = true
     @State private var error: String?
     @State private var selectedChannel: Channel?
@@ -73,8 +74,6 @@ struct GuideView: View {
     // @Environment(\.isFocused) per cell, which wasn't updating for this plain-
     // focusable (non-Button) view on either programmatic or remote-driven focus moves.
     @FocusState private var focusedCellID: String?
-
-    private var visibleChannels: [Channel] { channels.filter(filter.passes) }
 
     private var windowEnd: Date { windowStart.addingTimeInterval(windowDuration) }
 
@@ -254,6 +253,7 @@ struct GuideView: View {
             }
         }
         .onChange(of: filter.selected) { _, _ in
+            visibleChannels = channels.filter(filter.passes)
             // The focused channel may have been filtered out: restart from the first visible one.
             guard let first = visibleChannels.first, let segment = segments(for: first).first else {
                 heroChannel = nil
@@ -435,7 +435,7 @@ struct GuideView: View {
     }
 
     private func segments(for channel: Channel) -> [GuideSegment] {
-        guideSegments(for: eventsByChannel[channel.id] ?? [], from: windowStart, to: windowEnd)
+        segmentsByChannel[channel.id] ?? []
     }
 
     private func updateHero(for cellID: String?) {
@@ -493,13 +493,20 @@ struct GuideView: View {
                 return
             }
             if let fetchedTags { filter.setTags(fetchedTags) }
-            lastLoad = Date()
-            now = Date()
-            windowStart = GuideView.currentWindowStart()
-            channels = fetchedChannels.sorted {
+            let start = GuideView.currentWindowStart()
+            let end = start.addingTimeInterval(windowDuration)
+            let sortedChannels = fetchedChannels.sorted {
                 (Double($0.number ?? "") ?? .greatestFiniteMagnitude) < (Double($1.number ?? "") ?? .greatestFiniteMagnitude)
             }
-            eventsByChannel = Dictionary(grouping: fetchedEvents, by: \.channelUuid)
+            let groupedEvents = Dictionary(grouping: fetchedEvents, by: \.channelUuid)
+            lastLoad = Date()
+            now = Date()
+            windowStart = start
+            channels = sortedChannels
+            visibleChannels = sortedChannels.filter(filter.passes)
+            segmentsByChannel = buildSegmentsByChannel(channels: sortedChannels,
+                                                       eventsByChannel: groupedEvents,
+                                                       from: start, to: end)
             openDeepLink()
             if !silent, let firstChannel = visibleChannels.first, let firstSegment = segments(for: firstChannel).first {
                 let id = "\(firstChannel.id)|\(firstSegment.id)"

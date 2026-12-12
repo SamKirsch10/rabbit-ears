@@ -47,3 +47,17 @@ func guideSegments(for events: [EPGEvent], from windowStart: Date, to windowEnd:
     }
     return result
 }
+
+/// Precomputes guide segments for every channel across `[windowStart, windowEnd)`.
+func buildSegmentsByChannel(
+    channels: [Channel],
+    eventsByChannel: [String: [EPGEvent]],
+    from windowStart: Date,
+    to windowEnd: Date
+) -> [String: [GuideSegment]] {
+    var result: [String: [GuideSegment]] = Dictionary(minimumCapacity: channels.count)
+    for channel in channels {
+        result[channel.id] = guideSegments(for: eventsByChannel[channel.id] ?? [], from: windowStart, to: windowEnd)
+    }
+    return result
+}

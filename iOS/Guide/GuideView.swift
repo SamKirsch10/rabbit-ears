@@ -29,7 +29,8 @@ struct GuideView: View {
     @State private var windowEnd = GuideView.currentWindowStart().addingTimeInterval(GuideView.minWindow)
     @State private var lastLoad = Date()
     @State private var channels: [Channel] = []
-    @State private var eventsByChannel: [String: [EPGEvent]] = [:]
+    @State private var visibleChannels: [Channel] = []
+    @State private var segmentsByChannel: [String: [GuideSegment]] = [:]
     @State private var loading = true
     @State private var error: String?
     @State private var now = Date()
@@ -52,7 +53,6 @@ struct GuideView: View {
     private var timelineWidth: CGFloat {
         CGFloat(windowEnd.timeIntervalSince(windowStart) / 60) * pointsPerMinute
     }
-    private var visibleChannels: [Channel] { channels.filter(filter.passes) }
 
     var body: some View {
         Group {
@@ -134,6 +134,9 @@ struct GuideView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { load(silent: true) }
         }
+        .onChange(of: filter.selected) { _, _ in
+            visibleChannels = channels.filter(filter.passes)
+        }
     }
 
     // The horizontal scroll view holds the time header and a vertical scroll view of rows, so the
@@ -152,8 +155,7 @@ struct GuideView: View {
                         ForEach(visibleChannels) { channel in
                             GuideRow(
                                 channel: channel,
-                                segments: guideSegments(for: eventsByChannel[channel.id] ?? [],
-                                                        from: windowStart, to: windowEnd),
+                                segments: segmentsByChannel[channel.id] ?? [],
                                 now: now,
                                 nowX: nowX,
                                 pointsPerMinute: pointsPerMinute,
@@ -241,12 +243,18 @@ struct GuideView: View {
             // As far ahead as the EPG reaches, in whole half hours, within min...max.
             let lastStop = fetchedEvents.map(\.stop).max() ?? start
             let span = min(max(lastStop.timeIntervalSince(start), GuideView.minWindow), GuideView.maxWindow)
-            windowStart = start
-            windowEnd = start.addingTimeInterval((span / 1800).rounded(.up) * 1800)
-            channels = fetchedChannels.sorted {
+            let end = start.addingTimeInterval((span / 1800).rounded(.up) * 1800)
+            let sortedChannels = fetchedChannels.sorted {
                 (Double($0.number ?? "") ?? .greatestFiniteMagnitude) < (Double($1.number ?? "") ?? .greatestFiniteMagnitude)
             }
-            eventsByChannel = Dictionary(grouping: fetchedEvents, by: \.channelUuid)
+            let groupedEvents = Dictionary(grouping: fetchedEvents, by: \.channelUuid)
+            windowStart = start
+            windowEnd = end
+            channels = sortedChannels
+            visibleChannels = sortedChannels.filter(filter.passes)
+            segmentsByChannel = buildSegmentsByChannel(channels: sortedChannels,
+                                                       eventsByChannel: groupedEvents,
+                                                       from: start, to: end)
         }
     }
 }
