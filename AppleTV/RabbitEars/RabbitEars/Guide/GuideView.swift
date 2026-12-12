@@ -21,6 +21,7 @@ private struct ProgramChoice {
 struct GuideView: View {
     @ObservedObject var filter: GuideFilter
     @ObservedObject private var deepLinks = DeepLinkRouter.shared
+    @Environment(\.scenePhase) private var scenePhase
     private let client = TVHClient.sharedInstance
     // Rounded down to the current or previous half hour, as a TV guide normally starts.
     // State, not a constant: it must move forward as time passes or after the app
@@ -42,8 +43,8 @@ struct GuideView: View {
     }
     private let windowDuration: TimeInterval = 2 * 60 * 60
     private let labelWidth: CGFloat = 300
-    private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
+    @State private var isVisible = false
     @State private var channels: [Channel] = []
     @State private var visibleChannels: [Channel] = []
     @State private var segmentsByChannel: [String: [GuideSegment]] = [:]
@@ -69,6 +70,10 @@ struct GuideView: View {
     // @Environment(\.isFocused) per cell, which wasn't updating for this plain-
     // focusable (non-Button) view on either programmatic or remote-driven focus moves.
     @FocusState private var focusedCellID: String?
+
+    private var isGuideActive: Bool {
+        isVisible && scenePhase == .active && selectedChannel == nil
+    }
 
     private var windowEnd: Date { windowStart.addingTimeInterval(windowDuration) }
 
@@ -237,6 +242,8 @@ struct GuideView: View {
         }
         .navigationTitle("Guide")
         .onAppear {
+            isVisible = true
+            now = Date()
             NSLog("Guide: onAppear channels=%d last=%@", channels.count, lastOpenedChannelID ?? "nil")
             if channels.isEmpty {
                 load()
@@ -246,6 +253,9 @@ struct GuideView: View {
                 load(silent: true)
                 restoreFocusToLastChannel()
             }
+        }
+        .onDisappear {
+            isVisible = false
         }
         .onChange(of: filter.selected) { _, _ in
             visibleChannels = channels.filter(filter.passes)
@@ -260,15 +270,24 @@ struct GuideView: View {
             let id = "\(first.id)|\(segment.id)"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { focusedCellID = id }
         }
-        .onReceive(clock) { date in
-            now = date
-            // Window rolled into a new half hour, or data is getting old: refresh in place.
-            if windowStart != GuideView.currentWindowStart() || date.timeIntervalSince(lastLoad) > 10 * 60 {
-                load(silent: true)
+        .task(id: isGuideActive) {
+            guard isGuideActive else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                guard !Task.isCancelled else { break }
+                let date = Date()
+                now = date
+                // Window rolled into a new half hour, or data is getting old: refresh in place.
+                if windowStart != GuideView.currentWindowStart() || date.timeIntervalSince(lastLoad) > 10 * 60 {
+                    load(silent: true)
+                }
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
-            load(silent: true)
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, isVisible, selectedChannel == nil {
+                now = Date()
+                load(silent: true)
+            }
         }
         .onChange(of: focusedCellID) { _, newValue in
             updateHero(for: newValue)

@@ -28,6 +28,7 @@ struct GuideView: View {
     @State private var windowStart = GuideView.currentWindowStart()
     @State private var windowEnd = GuideView.currentWindowStart().addingTimeInterval(GuideView.minWindow)
     @State private var lastLoad = Date()
+    @State private var isVisible = false
     @State private var channels: [Channel] = []
     @State private var visibleChannels: [Channel] = []
     @State private var segmentsByChannel: [String: [GuideSegment]] = [:]
@@ -44,7 +45,10 @@ struct GuideView: View {
 
     private static let minWindow: TimeInterval = 2 * 60 * 60
     private static let maxWindow: TimeInterval = 12 * 60 * 60
-    private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
+
+    private var isGuideActive: Bool {
+        isVisible && scenePhase == .active && playing == nil
+    }
 
     private var regular: Bool { horizontalSizeClass == .regular }
     private var pointsPerMinute: CGFloat { regular ? 6 : 4 }
@@ -117,22 +121,39 @@ struct GuideView: View {
                               },
                               onRecordingChanged: { load(silent: true) })
         }
-        .fullScreenCover(item: $playing) { playback in
+        .fullScreenCover(item: $playing, onDismiss: {
+            now = Date()
+            load(silent: true)
+        }) { playback in
             LiveTVPlayerView(channel: playback.channel, recording: playback.recording,
                              startAtBeginning: playback.startAtBeginning)
         }
         .onAppear {
+            isVisible = true
+            now = Date()
             load(silent: !channels.isEmpty)
         }
-        .onReceive(clock) { date in
-            now = date
-            // Window rolled into a new half hour, or data is getting old: refresh in place.
-            if windowStart != GuideView.currentWindowStart() || date.timeIntervalSince(lastLoad) > 10 * 60 {
-                load(silent: true)
+        .onDisappear {
+            isVisible = false
+        }
+        .task(id: isGuideActive) {
+            guard isGuideActive else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                guard !Task.isCancelled else { break }
+                let date = Date()
+                now = date
+                // Window rolled into a new half hour, or data is getting old: refresh in place.
+                if windowStart != GuideView.currentWindowStart() || date.timeIntervalSince(lastLoad) > 10 * 60 {
+                    load(silent: true)
+                }
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { load(silent: true) }
+            if phase == .active, isVisible, playing == nil {
+                now = Date()
+                load(silent: true)
+            }
         }
         .onChange(of: filter.selected) { _, _ in
             visibleChannels = channels.filter(filter.passes)
