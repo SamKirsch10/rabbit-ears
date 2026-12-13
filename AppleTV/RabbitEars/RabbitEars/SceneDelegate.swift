@@ -24,7 +24,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
-        TopShelfPublisher.publish()
+        TopShelfPublisher.publish(onlyIfSettingsChanged: true)
     }
 
     // Catches settings changed during this visit before the user is back at the Home Screen.

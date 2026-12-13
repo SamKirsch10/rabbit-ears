@@ -38,12 +38,18 @@ final class ContentProvider: TVTopShelfContentProvider {
             let tiles = TileStore()
             let items = await withTaskGroup(of: (Int, TVTopShelfSectionedItem).self) { group in
                 for (index, (channel, current, next)) in shown.enumerated() {
+                    let name = Self.tileName(channel: channel, current: current, next: next)
                     group.addTask {
-                        async let logo = client.image(path: channel.iconPath)
-                        async let art = client.image(path: current.imagePath)
-                        let tile = TileRenderer.render(channel: channel, current: current, next: next,
-                                                       logo: await logo, art: await art)
-                        let file = tiles.save(tile, name: "\(channel.id)-\(current.id)")
+                        let file: URL?
+                        if let cached = tiles.existingURL(name: name) {
+                            file = cached
+                        } else {
+                            async let logo = client.image(path: channel.iconPath)
+                            async let art = client.image(path: current.imagePath)
+                            let tile = TileRenderer.render(channel: channel, current: current, next: next,
+                                                           logo: await logo, art: await art)
+                            file = tiles.save(tile, name: name)
+                        }
                         return (index, Self.item(channel: channel, current: current, image: file, now: now))
                     }
                 }
@@ -51,7 +57,7 @@ final class ContentProvider: TVTopShelfContentProvider {
                 for await item in group { made.append(item) }
                 return made.sorted { $0.0 < $1.0 }.map(\.1)
             }
-            tiles.removeAll(except: Set(shown.map { "\($0.0.id)-\($0.1.id)" }))
+            tiles.removeAll(except: Set(shown.map { Self.tileName(channel: $0.0, current: $0.1, next: $0.2) }))
             guard !items.isEmpty else { return nil }
 
             let section = TVTopShelfItemCollection(items: items)
@@ -61,6 +67,10 @@ final class ContentProvider: TVTopShelfContentProvider {
             NSLog("TopShelf: load failed: %@", error.localizedDescription)
             return nil
         }
+    }
+
+    private static func tileName(channel: ShelfChannel, current: ShelfEvent, next: ShelfEvent?) -> String {
+        "\(channel.id)-\(current.id)-\(next.map { String($0.id) } ?? "none")"
     }
 
     private static func item(channel: ShelfChannel, current: ShelfEvent, image: URL?,
@@ -242,6 +252,12 @@ private struct TileStore: Sendable {
     private let directory: URL? = FileManager.default
         .containerURL(forSecurityApplicationGroupIdentifier: "group.site.kirsch.RabbitEars")?
         .appendingPathComponent("Library/Caches/TopShelf", isDirectory: true)
+
+    func existingURL(name: String) -> URL? {
+        guard let file = directory?.appendingPathComponent("\(name).jpg"),
+              FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return file
+    }
 
     func save(_ image: UIImage, name: String) -> URL? {
         guard let directory, let data = image.jpegData(compressionQuality: 0.85) else { return nil }
