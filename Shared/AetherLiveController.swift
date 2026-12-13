@@ -238,11 +238,12 @@ final class AetherLiveController: ObservableObject {
             fileURL: file.url, liveURL: live.url, headers: file.headers,
             stillRecording: { reply in
                 DispatchQueue.main.async {
-                    TVHClient.sharedInstance.fetchDVREntry(uuid: uuid) { result in
+                    TVHClient.sharedInstance.fetchUpcomingDVREntries { result in
                         switch result {
-                        case .success(let entry?): reply(entry.isRecording)
-                        case .success(nil): reply(false)
-                        case .failure: reply(nil)
+                        case .success(let entries):
+                            reply(entries.first { $0.id == uuid }?.isRecording ?? false)
+                        case .failure:
+                            reply(nil)
                         }
                     }
                 }

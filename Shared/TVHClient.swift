@@ -66,11 +66,20 @@ class TVHClient {
 
     // MARK: - DVR Entries
     func fetchDVREntries(completion: @escaping (Result<[DVR.Entry], Error>) -> Void) {
+        fetchDVREntries(path: "/api/dvr/entry/grid", completion: completion)
+    }
+
+    /// Active and scheduled DVR entries only (omits finished/failed history).
+    func fetchUpcomingDVREntries(completion: @escaping (Result<[DVR.Entry], Error>) -> Void) {
+        fetchDVREntries(path: "/api/dvr/entry/grid_upcoming", completion: completion)
+    }
+
+    private func fetchDVREntries(path: String, completion: @escaping (Result<[DVR.Entry], Error>) -> Void) {
         guard let baseURL else {
             completion(.failure(TVHClientError.notConfigured))
             return
         }
-        guard let url = griddedURL(path: "/api/dvr/entry/grid") else {
+        guard let url = griddedURL(path: path) else {
             completion(.failure(TVHClientError.notConfigured))
             return
         }
@@ -82,9 +91,25 @@ class TVHClient {
     }
 
     /// The DVR entry with this uuid, or nil if the server doesn't have it.
+    /// Checks the lightweight upcoming/active grid first and falls back to the full grid only if absent.
     func fetchDVREntry(uuid: String, completion: @escaping (Result<DVR.Entry?, Error>) -> Void) {
-        fetchDVREntries { result in
-            completion(result.map { entries in entries.first { $0.id == uuid } })
+        fetchUpcomingDVREntries { [weak self] result in
+            switch result {
+            case .success(let entries):
+                if let match = entries.first(where: { $0.id == uuid }) {
+                    completion(.success(match))
+                    return
+                }
+                guard let self else {
+                    completion(.success(nil))
+                    return
+                }
+                self.fetchDVREntries { fullResult in
+                    completion(fullResult.map { $0.first { $0.id == uuid } })
+                }
+            case .failure(let error):
+                completion(.failure(error))
+            }
         }
     }
 

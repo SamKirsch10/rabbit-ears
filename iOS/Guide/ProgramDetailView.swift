@@ -203,7 +203,7 @@ struct ProgramDetailView: View {
                 mark = isAiring ? .recording : .scheduled
                 onRecordingChanged()
                 // Find the new entry's uuid, which stopping or cancelling it needs.
-                client.fetchDVREntries { entries in
+                client.fetchUpcomingDVREntries { entries in
                     busy = false
                     if case .success(let list) = entries {
                         dvrUuid = list.first { $0.broadcast == event.id }?.id
